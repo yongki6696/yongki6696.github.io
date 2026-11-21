@@ -234,6 +234,7 @@ body.edit-mode .card { cursor:default; }
 .price-chg  { font-size:12px; margin-top:3px; }
 .price-ext  { font-size:11.5px; margin-top:3px; color:var(--text2); white-space:nowrap; }   /* 미국 주식 장전·장후 가격 */
 .price-ext b { font-weight:700; color:var(--text); }
+.price-krw  { font-size:11.5px; margin-top:3px; color:var(--muted); white-space:nowrap; font-variant-numeric:tabular-nums; }   /* 코인 원화 환산 */
 .rsi-label-sm { font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:.5px; margin-bottom:3px; text-align:right; }
 .rsi-big { font-size:36px; font-weight:700; line-height:1; text-align:right; }
 .card-foot { display:flex; justify-content:space-between; font-size:11px; color:var(--muted); border-top:1px solid var(--border); padding-top:10px; }
@@ -1649,7 +1650,29 @@ function loadStock(s){
     // 접미사 없는 티커를 못 찾으면: 해외 거래소 종목일 수 있으니 접미사 안내 (예: 영국 BLC3 → BLC3.L)
     if (/^[A-Z0-9]{1,6}$/.test(s.ticker) && /데이터 로드 실패|데이터 없음|존재하지 않는/.test(e.message||'')) s.error='못 찾음 · 해외는 .L(영국) 등 붙이기';
   })
-  .then(function(){ renderCard(s); applyCardFilter(s); checkAlert(s); updateStats(); updateEmptyState(); loadExtendedHours(s); });
+  .then(function(){ renderCard(s); applyCardFilter(s); checkAlert(s); updateStats(); updateEmptyState(); loadExtendedHours(s);
+    if (!s.error && isCryptoTicker(s.ticker)) loadUsdKrw().then(function(r){ if (r) renderCard(s); });
+  });
+}
+
+// ══════════════════════════════════════════
+// 코인 원화 환산: 달러원 환율(야후 KRW=X)을 10분마다 한 번만 받아서 모든 코인 카드가 같이 씀
+// ══════════════════════════════════════════
+var usdKrw = null, usdKrwAt = 0, usdKrwReq = null;
+function loadUsdKrw(){
+  if (usdKrw && Date.now() - usdKrwAt < 10*60*1000) return Promise.resolve(usdKrw);
+  if (usdKrwReq) return usdKrwReq;
+  var url = 'https://query1.finance.yahoo.com/v8/finance/chart/KRW=X?interval=1d&range=5d&t='+Date.now();
+  usdKrwReq = fetchYahooUrl(url).then(function(d){
+    var m = d.chart.result[0].meta || {}, r = m.regularMarketPrice;
+    if (typeof r === 'number' && r > 500 && r < 5000) { usdKrw = r; usdKrwAt = Date.now(); }   // 말도 안 되는 값은 무시
+    return usdKrw;
+  }, function(){ return usdKrw; }).then(function(r){ usdKrwReq = null; return r; });
+  return usdKrwReq;
+}
+function formatKrw(v){
+  var a = Math.abs(v), d = a >= 1000 ? 0 : a >= 10 ? 1 : a >= 1 ? 2 : a >= 0.01 ? 4 : 6;
+  return '₩' + v.toLocaleString('ko-KR', { minimumFractionDigits: d, maximumFractionDigits: d });
 }
 
 // ══════════════════════════════════════════
@@ -2635,7 +2658,8 @@ function renderCard(s){
     extHTML='<div class="price-ext">'+(s.ext.type==='pre'?'🌅 프리 ':'🌙 애프터 ')+'<b>'+krsearchFormatPrice(s.ticker, s.ext.price, s.currency)+'</b> '
       +'<span class="'+(eUp?'c-ok':'c-danger')+'">'+(eUp?'+':'')+s.ext.chg.toFixed(2)+'%</span></div>';
   }
-  var priceHTML=s.price?'<div class="price-main">'+krsearchFormatPrice(s.ticker, s.price, s.currency)+'</div>'+chgHTML+extHTML:(s.loading?'<div class="price-main"><span class="spin"></span></div>':'<div class="price-main c-muted">—</div>');
+  var krwHTML=(s.price && usdKrw && isCryptoTicker(s.ticker)) ? '<div class="price-krw">≈ '+formatKrw(s.price*usdKrw)+'</div>' : '';
+  var priceHTML=s.price?'<div class="price-main">'+krsearchFormatPrice(s.ticker, s.price, s.currency)+'</div>'+chgHTML+krwHTML+extHTML:(s.loading?'<div class="price-main"><span class="spin"></span></div>':'<div class="price-main c-muted">—</div>');
   var waitN=rsiWaitBars(s);
   var waitUnit=s.period==='1wk'?'주':s.period==='1mo'?'개월':'거래일';
   var rsiHTML=v!=null?'<div class="rsi-big '+rsiColor(v)+'">'+v+'</div>':waitN?'<div class="rsi-wait">상장 '+s.chartData.length+(s.period==='1d'?'일째':waitUnit+'째')+'<br>RSI 계산까지 <b>'+waitN+waitUnit+'</b></div>':(s.loading?'<div class="rsi-big"><span class="spin"></span></div>':'<div class="rsi-big c-muted">—</div>');
