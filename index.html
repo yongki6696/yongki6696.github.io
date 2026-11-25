@@ -2788,7 +2788,8 @@ function czRender(){
   m.querySelector('.cz-legend').innerHTML = leg ? leg.innerHTML : '';
   var ohlc = (s.chartOpen && s.chartHigh && s.chartLow) ? { o:s.chartOpen, h:s.chartHigh, l:s.chartLow } : null;
   var len = Math.min(st.len, total);
-  var yl = czYLabels(s, len, ohlc);   // 가격 눈금을 먼저 정해서, 글자 길이만큼만 오른쪽 칸을 비움 → 차트 가로 폭 최대
+  var chH = m.querySelector('.cz-chart').clientHeight || 300;
+  var yl = czYLabels(s, len, ohlc, Math.max(6, Math.min(14, Math.floor(chH / 30))));   // 30px마다 눈금 하나 정도   // 가격 눈금을 먼저 정해서, 글자 길이만큼만 오른쪽 칸을 비움 → 차트 가로 폭 최대
   m.querySelector('.cz-plot').style.right = (yl.gutter + 4) + 'px';
   m.querySelector('.cz-yaxis').style.width = yl.gutter + 'px';
   m.querySelector('.cz-xaxis').style.marginRight = (yl.gutter + 4) + 'px';
@@ -2810,7 +2811,7 @@ function czNiceStep(raw){
   return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
 }
 // 가격 눈금: 금액이 크면 단위를 붙여 숫자를 짧게 (하이닉스 1,100,000 → '천원' 단위 1,100)
-function czYLabels(s, len, ohlc){
+function czYLabels(s, len, ohlc, want){
   var pr = chartPriceRange(s.chartData, len, hasOHLC(s.chartData, ohlc) ? ohlc : null);
   var minP = pr.minP, range = pr.range, maxP = minP + range;
   var krw = (s.currency === 'KRW') || /\.(KS|KQ)$/i.test(s.ticker);
@@ -2818,7 +2819,7 @@ function czYLabels(s, len, ohlc){
   if (maxP >= 1e8) { div = 1e6; unit = krw ? '백만원' : '×1M'; }
   else if (maxP >= 1e5) { div = 1e3; unit = krw ? '천원' : '×1,000'; }
   else if (krw) unit = '원';
-  var step = czNiceStep(range / 4);
+  var step = czNiceStep(range / (want || 8));
   var sd = step / div, dec = sd >= 1 ? 0 : Math.min(8, Math.ceil(-Math.log10(sd) - 1e-9) + (Math.abs(sd / Math.pow(10, Math.floor(Math.log10(sd))) - 2.5) < 1e-6 ? 1 : 0));
   var ticks = [], maxLen = 0;
   for (var v = Math.ceil(minP / step) * step; v <= maxP + 1e-9; v += step) {
