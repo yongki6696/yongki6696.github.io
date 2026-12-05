@@ -189,6 +189,7 @@ main { max-width:680px; margin:0 auto; padding:calc(env(safe-area-inset-top) + 8
 }
 .rank-market.kr { background:#3b82f6; }
 .rank-market.us { background:#f59e0b; }
+.rank-market.coin { background:#a855f7; }
 .rank-name { flex:1; min-width:0; font-size:13px; font-weight:600; color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .rank-rsi-wrap { flex-shrink:0; display:flex; flex-direction:column; align-items:flex-end; line-height:1.2; }
 .rank-rsi-label { font-size:8px; color:var(--muted); font-weight:700; letter-spacing:.4px; }
@@ -836,12 +837,14 @@ body.edit-mode .edit-hint { display:block; }
     <div class="tm-tabs" id="tm-tabs">
       <button type="button" class="tm-tab on" data-i="0"><span class="rank-market kr">KR</span>한국</button>
       <button type="button" class="tm-tab" data-i="1"><span class="rank-market us">US</span>미국</button>
+      <button type="button" class="tm-tab" data-i="2"><span class="rank-market coin">₿</span>코인</button>
     </div>
     <div class="tm-pager" id="tm-pager">
       <div class="tm-page"><div class="tm-box" id="tm-kr"></div></div>
       <div class="tm-page"><div class="tm-box" id="tm-us"></div></div>
+      <div class="tm-page"><div class="tm-box" id="tm-coin"></div></div>
     </div>
-    <div class="tm-foot" id="tm-foot">옆으로 밀면 한국 ↔ 미국 · 상자를 누르면 감시 목록에 추가</div>
+    <div class="tm-foot" id="tm-foot">옆으로 밀면 한국 → 미국 → 코인 · 상자를 누르면 감시 목록에 추가</div>
   </div>
 
   <div class="sec-header">
@@ -1902,6 +1905,31 @@ var TM_BASE = {
     'AAPL':5.026e12,'GOOGL':3.509e12,'NVDA':3.345e12,'MSFT':3.342e12,'AMZN':2.752e12,'SPCX':1.793e12,'ANT':1.666e12,
     'TSLA':1.623e12,'META':1.599e12,'AVGO':1.514e12,'LLY':1.340e12,'BRK-B':1.238e12,'WMT':1.004e12,'JPM':0.84409e12,'MU':0.82264e12 } }
 };
+// 코인 TOP15 (스테이블코인·거래소 전용 토큰 LEO·WBT 제외) — 유통량(2026.12.05 CoinGecko 시총 ÷ 가격) × 실시간 가격 = 실시간 시총
+var TM_COIN_SUPPLY = {'BTC-USD':2.01125e+07,'ETH-USD':1.22221e+08,'BNB-USD':1.31511e+08,'XRP-USD':6.35155e+10,'SOL-USD':5.91595e+08,'TRX-USD':9.50267e+10,'HYPE32196-USD':2.37743e+08,'ZEC-USD':1.70428e+07,'DOGE-USD':1.56761e+11,'XMR-USD':1.88316e+07,'LINK-USD':7.66623e+08,'ADA-USD':3.75782e+10,'XLM-USD':3.5402e+10,'BCH-USD':2.01177e+07,'NEAR-USD':1.31293e+09};
+var TM_COIN_KO = {'BTC-USD':'비트코인','ETH-USD':'이더리움','BNB-USD':'BNB','XRP-USD':'리플','SOL-USD':'솔라나','TRX-USD':'트론','HYPE32196-USD':'하이퍼리퀴드','ZEC-USD':'지캐시','DOGE-USD':'도지코인','XMR-USD':'모네로','LINK-USD':'체인링크','ADA-USD':'에이다','XLM-USD':'스텔라루멘','BCH-USD':'비트코인캐시','NEAR-USD':'니어'};
+var coinScanResults = {};
+var coinScanning = false;
+function scanCoinTop(){
+  if (coinScanning) return;
+  coinScanning = true;
+  var list = Object.keys(TM_COIN_SUPPLY), idx = 0, remaining = list.length;
+  function next(){
+    if (idx >= list.length) return;
+    var t = list[idx++];
+    fetchChartData(t, '1d').then(function(data){
+      var ch = data.chart.result[0], cl = ch.indicators.quote[0].close;
+      var valid = cl.filter(function(v){ return v != null && !isNaN(v); });
+      var price = valid[valid.length-1], prev = valid[valid.length-2];
+      coinScanResults[t] = { t:t, rsi:calcRSI(valid), price:price, prev:prev, chg: prev ? (price - prev) / prev * 100 : null };
+      scheduleTreemap();
+    }).catch(function(){}).then(function(){
+      remaining--;
+      if (remaining <= 0) coinScanning = false; else next();
+    });
+  }
+  for (var k = 0; k < Math.min(3, list.length); k++) next();
+}
 var TM_KO = { AAPL:'애플', GOOGL:'알파벳', NVDA:'엔비디아', MSFT:'마이크로소프트', AMZN:'아마존', SPCX:'스페이스X', ANT:'앤트로픽',
   TSLA:'테슬라', META:'메타', AVGO:'브로드컴', LLY:'일라이릴리', 'BRK-B':'버크셔', WMT:'월마트', JPM:'JP모건', MU:'마이크론' };
 function tmBaseDate(t){ return TM_BASE.KR.caps[t] ? TM_BASE.KR.date : TM_BASE.US.caps[t] ? TM_BASE.US.date : null; }
@@ -1951,13 +1979,25 @@ function renderTreemap(elId, mkt){
   if (!box) return;
   var W = box.clientWidth, H = box.clientHeight;
   if (!W || !H) return;
-  var base = TM_BASE[mkt], nameOf = {};
+  var nameOf = {}, items;
   TICKER_POOL.forEach(function(x){ nameOf[x.t] = x.n; });
-  var items = Object.keys(base.caps).map(function(t){
-    var r = tickerScanResults[t], cap = base.caps[t];
-    if (r && r.price && r.baseClose) cap = cap * r.price / r.baseClose;   // 실시간 시총
-    return { t:t, v:cap, r:r, n:(mkt === 'US' ? (TM_KO[t] || nameOf[t] || t) : (nameOf[t] || t)) };
-  }).sort(function(a, b){ return b.v - a.v; });
+  if (mkt === 'COIN') {
+    items = Object.keys(TM_COIN_SUPPLY).map(function(t){
+      var r = coinScanResults[t];
+      if (!r || !r.price) return null;   // 가격을 아직 못 받은 코인은 받는 대로 추가
+      // 비트코인이 시총의 80% 넘게 차지해서 그대로 그리면 알트코인 상자가 글씨도 못 넣을 만큼 작아짐
+      // → 코인만 시총의 0.55제곱으로 크기를 완만하게 (순서는 시총 그대로, 큰 코인이 더 큰 건 유지)
+      var cap = TM_COIN_SUPPLY[t] * r.price;
+      return { t:t, v:Math.pow(cap, 0.55), cap:cap, r:r, n:TM_COIN_KO[t] || t };
+    }).filter(Boolean).sort(function(a, b){ return b.v - a.v; });
+  } else {
+    var base = TM_BASE[mkt];
+    items = Object.keys(base.caps).map(function(t){
+      var r = tickerScanResults[t], cap = base.caps[t];
+      if (r && r.price && r.baseClose) cap = cap * r.price / r.baseClose;   // 실시간 시총
+      return { t:t, v:cap, r:r, n:(mkt === 'US' ? (TM_KO[t] || nameOf[t] || t) : (nameOf[t] || t)) };
+    }).sort(function(a, b){ return b.v - a.v; });
+  }
   var rects = tmSquarify(items, 0, 0, W, H);
   var exist = {};
   Array.prototype.forEach.call(box.children, function(c){ exist[c.getAttribute('data-t')] = c; });
@@ -1996,6 +2036,7 @@ function renderRankList(){
   wrap.classList.remove('hidden');
   renderTreemap('tm-kr', 'KR');
   renderTreemap('tm-us', 'US');
+  renderTreemap('tm-coin', 'COIN');
 }
 (function initTreemapUI(){
   function go(){
@@ -2008,6 +2049,9 @@ function renderRankList(){
     pager.addEventListener('scroll', function(){
       var i = Math.round(pager.scrollLeft / Math.max(1, pager.clientWidth));
       Array.prototype.forEach.call(tabs.children, function(b, k){ b.classList.toggle('on', k === i); });
+      var ft = document.getElementById('tm-foot');
+      if (ft) ft.textContent = i === 2 ? '코인 % = 오전 9시(UTC 0시) 이후 등락 · 스테이블코인 제외 · 상자를 누르면 감시 목록에 추가'
+                                       : '옆으로 밀면 한국 → 미국 → 코인 · 상자를 누르면 감시 목록에 추가';
     }, { passive:true });
     pager.addEventListener('click', function(e){
       var c = e.target.closest('.tm-cell'); if (!c) return;
@@ -5739,8 +5783,10 @@ function krsearchClose(){
   setupAutoRefresh();
   // 감시 목록 로딩과 겹치지 않도록 살짝 지연 후 전광판(시총 상위 60종목) 스캔 시작
   setTimeout(scanTickerPool, 4000);
+  setTimeout(scanCoinTop, 6000);
+  setInterval(function(){ if (!document.hidden) scanCoinTop(); }, 3*60*1000);   // 코인은 24시간 움직여서 3분마다
   setInterval(function(){ if (!document.hidden) scanTickerPool(); }, 5*60*1000); // 5분마다 재스캔 (화면이 보일 때만) → 히트맵 상자 크기·등락률·RSI 갱신
-  document.addEventListener('visibilitychange', function(){ if (!document.hidden) scanTickerPool(); });
+  document.addEventListener('visibilitychange', function(){ if (!document.hidden) { scanTickerPool(); scanCoinTop(); } });
   // 공포탐욕지수도 별도 타이밍에 로드 (요청이 한꺼번에 몰리지 않도록)
   setTimeout(loadFearGreed, 1500);
   setInterval(loadFearGreed, 10*60*1000);
