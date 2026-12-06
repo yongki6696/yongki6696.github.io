@@ -174,6 +174,8 @@ main { max-width:680px; margin:0 auto; padding:calc(env(safe-area-inset-top) + 8
 .tm-cell .tm-r { margin-top:2px; font-weight:800; line-height:1.15; padding:1px 6px; border-radius:999px; background:rgba(0,0,0,.28); font-variant-numeric:tabular-nums; white-space:nowrap; }
 .tm-cell.tm-low { box-shadow:inset 0 0 0 2px #fbbf24; }
 .tm-cell.tm-high { box-shadow:inset 0 0 0 2px #c084fc; }
+@keyframes cardFlash { 0%,100% { box-shadow:0 0 0 0 rgba(96,165,250,0); } 25%,60% { box-shadow:0 0 0 3px rgba(96,165,250,.85); } }
+.card-flash { animation:cardFlash 2s ease; }
 .tm-foot { padding:8px 12px 12px; font-size:10.5px; color:var(--muted); text-align:center; }
 .rank-row {
   display:flex; align-items:center; gap:8px; padding:8px 14px;
@@ -2088,7 +2090,7 @@ function renderRankList(){
     }, { passive:true });
     pager.addEventListener('click', function(e){
       var c = e.target.closest('.tm-cell'); if (!c) return;
-      addTickerItemToWatchlist(c.getAttribute('data-t'), c.getAttribute('data-n'));
+      addTickerItemToWatchlist(c.getAttribute('data-t'), c.getAttribute('data-n'), { scroll:true });
     });
     if (window.ResizeObserver) new ResizeObserver(function(){ scheduleTreemap(); }).observe(pager);
     else window.addEventListener('resize', scheduleTreemap);
@@ -2105,11 +2107,30 @@ function rsiHexColor(v){
 }
 
 // 전광판 항목을 탭하면 감시 목록(관심종목)에 바로 추가
-function addTickerItemToWatchlist(ticker, name){
+// 감시 목록의 그 종목 카드로 화면을 내려서 잠깐 반짝이게 (필터·검색 때문에 숨겨져 있으면 먼저 풀어줌)
+function focusWatchCard(ticker, period){
+  var s = stocks.find(function(x){ return x.ticker===ticker && x.period===period; });
+  if (!s) return;
+  if (!stockMatchesFilter(s)) {
+    if (cardFilter !== 'all') setCardFilter('all');
+    if (wlSearchQuery) { var inp = document.getElementById('wlsearch-input'); if (inp) inp.value = ''; setWatchlistSearch(''); }
+  }
+  requestAnimationFrame(function(){ requestAnimationFrame(function(){
+    var el = document.getElementById('card-'+ticker+'-'+period);
+    if (!el) return;
+    el.scrollIntoView({ behavior:'smooth', block:'center' });
+    s._flashUntil = Date.now() + 2000;   // 데이터가 들어와 카드가 다시 그려져도 반짝임 유지
+    el.classList.remove('card-flash'); void el.offsetWidth; el.classList.add('card-flash');
+    setTimeout(function(){ s._flashUntil = 0; var e2 = document.getElementById('card-'+ticker+'-'+period); if (e2) e2.classList.remove('card-flash'); }, 2200);
+  }); });
+}
+function addTickerItemToWatchlist(ticker, name, opts){
   if (!ticker) return;
   var period = document.getElementById('inp-period').value;
+  var goTo = opts && opts.scroll;
   if (stocks.find(function(s){ return s.ticker===ticker && s.period===period; })) {
     toast('ℹ️', '이미 있음', (name||ticker)+'은(는) 이미 감시 목록에 있어요', 'info', 2500);
+    if (goTo) focusWatchCard(ticker, period);
     return;
   }
   var s = { ticker:ticker, period:period, rsi:null, price:null, prevClose:null, name:name||'', loading:true, error:null, lastUp:null, chartData:null, allTimeHigh:null };
@@ -2117,6 +2138,7 @@ function addTickerItemToWatchlist(ticker, name){
   save(); renderAll(); updateStats();
   loadStock(s);
   toast('✅', (name||ticker)+' 추가됨', '감시 목록에 담았어요 · 데이터 로딩 중…', 'ok', 2500);
+  if (goTo) focusWatchCard(ticker, period);
 }
 
 function renderTicker(){
@@ -2902,7 +2924,7 @@ function renderCard(s){
   var krsearchDisplay=krsearchTickerToName(s.ticker);
   var mddDisplay=mddHTML(s);
 
-  el.className='card '+cardCls(v)+' p-'+s.period;
+  el.className='card '+cardCls(v)+' p-'+s.period+(s._flashUntil && Date.now() < s._flashUntil ? ' card-flash' : '');
   el.innerHTML=
     '<div class="drag-handle">⠿</div>'
     +'<div class="card-top">'
