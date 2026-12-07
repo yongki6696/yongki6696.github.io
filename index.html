@@ -1392,7 +1392,28 @@ function fetchChartData(ticker, period){
   if (isHLTicker(ticker)) return fetchHip3(ticker, period);
   if (isCryptoTicker(ticker)) return fetchCrypto(ticker, period);
   var p = fetchYahoo(ticker, period);
-  return period === '1d' ? p.then(function(d){ return patchMissingPrevClose(ticker, d); }) : p;
+  return period === '1d' ? p.then(function(d){ return patchMissingPrevClose(ticker, ensureTodayCandle(d)); }) : p;
+}
+
+// ── 야후 일봉에 '오늘 봉'이 아직 없을 때 보정 ──
+// 실제 사례(2026.12.07 월 09:47 삼성전자): 장 시작 직후 일봉 데이터 끝이 아직 지난 금요일 봉이라,
+// '현재가 vs 마지막 봉 이전 종가(목요일)'로 계산돼 등락률이 -0.2%로 표시됨 (증권사 실제 -1.64%).
+// meta.regularMarketTime(마지막 체결 시각)의 날짜가 마지막 봉 날짜보다 뒤면 오늘 봉을 현재가로 붙여서
+// 직전 종가 = 지난 거래일 종가가 되도록 맞춤 (가격·등락률·RSI·차트 모두 같은 기준)
+function ensureTodayCandle(data){
+  try {
+    var r = data.chart.result[0], m = r.meta || {}, ts = r.timestamp || [], q = r.indicators.quote[0];
+    if (m.dataGranularity && m.dataGranularity !== '1d') return data;
+    var price = m.regularMarketPrice, rmt = m.regularMarketTime, off = m.gmtoffset || 0;
+    if (price == null || !rmt || !ts.length) return data;
+    function day(t){ return new Date((t + off) * 1000).toISOString().slice(0, 10); }
+    var li = ts.length - 1;
+    if (day(rmt) <= day(ts[li])) return data;          // 오늘 봉이 이미 있음(또는 장 마감 후·주말) → 그대로
+    ts.push(rmt);
+    ['close', 'open', 'high', 'low'].forEach(function(k){ if (q[k]) q[k].push(k === 'close' ? price : (k === 'open' ? (q.close[li] != null ? q.close[li] : price) : price)); });
+    if (q.volume) q.volume.push(null);
+  } catch(e){}
+  return data;
 }
 
 // ── 야후 일봉에서 '직전 거래일 종가'가 빠진(null) 경우 보정 ──
@@ -1873,9 +1894,11 @@ function scanTickerPool(){
   function launchNext(){
     if (idx >= TICKER_POOL.length) return;
     var item = TICKER_POOL[idx++];
-    fetchYahoo(item.t, '1d').then(function(data){
+    fetchChartData(item.t, '1d').then(function(data){   // 카드와 같은 보정(오늘 봉 누락·전일 종가 빈칸) 적용
       var chart = data.chart.result[0];
       var closes = chart.indicators.quote[0].close;
+      // 오늘 봉 종가가 아직 비어 있으면 현재가로 채움 (카드와 같은 처리 — 안 그러면 어제 봉이 '오늘'로 계산됨)
+      if (closes.length && closes[closes.length-1] == null && chart.meta && chart.meta.regularMarketPrice != null) closes[closes.length-1] = chart.meta.regularMarketPrice;
       var valid = closes.filter(function(v){ return v!=null && !isNaN(v); });
       var rsi = calcRSI(valid);
       // 히트맵용: 현재가·직전 종가(오늘 등락률)·시총 기준일 종가(실시간 시총 = 기준 시총 × 현재가/기준일 종가)
