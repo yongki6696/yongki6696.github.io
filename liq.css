@@ -177,3 +177,23 @@
 .lq-oi{height:4px;margin-top:8px;background:var(--lq-card2);border-radius:2px;overflow:hidden}
 .lq-oi i{display:block;height:100%;background:#8a8a8a;border-radius:2px}
 .lq-more{width:100%;margin-top:6px}
+
+/* 청산 지도 */
+.lq-hm-card{padding:16px 0 12px}
+.lq-hm-card>.lq-card-h,.lq-hm-card>.lq-srvmsg,.lq-hm-leg,.lq-hm-help,.lq-hm-card>.lq-link,#lq-hm-table{margin-left:16px;margin-right:16px}
+.lq-hm-card>.lq-srvmsg{margin-top:-4px}
+.lq-hm{position:relative;width:100%}
+.lq-hm canvas{display:block;width:100%;height:330px;outline:none;touch-action:pan-y;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
+.lq-hm canvas:focus-visible{box-shadow:inset 0 0 0 2px #fff}
+.lq-hm-empty{position:absolute;top:10px;right:58px;bottom:24px;left:46px;display:flex;align-items:center;justify-content:center;padding:0 12px;
+  text-align:center;font-size:12px;line-height:1.6;color:#e0e0e0;pointer-events:none}
+.lq-hm-empty[hidden]{display:none}
+.lq-hm-leg{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:11px;color:var(--lq-text2)}
+.lq-hm-leg i{flex:1;height:6px;border-radius:3px;background:linear-gradient(90deg,#440154,#3b528b,#21918c,#5ec962,#fde725)}
+.lq-hm-help{margin-top:8px;font-size:11px;line-height:1.55;color:var(--lq-text3)}
+.lq-hm-bal{display:flex;justify-content:space-between;gap:6px 12px;flex-wrap:wrap;margin-top:8px;font-size:12px;color:var(--lq-text2)}
+.lq-hm-bal span{display:inline-flex;align-items:center;gap:6px}
+.lq-hm-bal b{color:var(--lq-text);font-weight:600;font-variant-numeric:tabular-nums}
+.lq-hm-tbl td:first-child{white-space:nowrap}
+.lq-hm-tbl .lq-key{margin-right:6px;vertical-align:middle}
+.lq-hm-tbl tr.lq-hm-cur td{text-align:center;color:var(--lq-text);font-weight:600;background:#1a1a1a}

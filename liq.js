@@ -3,6 +3,7 @@
      바이낸스는 클라우드 서버 접속을 막아서, 이 기기에서 라이징타임이 켜져 있는 동안 휴대폰이 직접 모아요.
      주식·원자재 같은 비코인 선물은 빼요 (바이낸스는 하루 한 번 받는 종목표로 골라요).
      합계에는 수집 시간을 함께 보여줘요 (빠진 시간의 청산은 들어 있지 않아요).
+   - 청산 지도: 비트코인 가격대별로 청산될 포지션이 얼마나 몰려 있는지 추정해서 그려요 (수집 서버의 7일치 가격·미결제약정으로 계산).
    - 주식 선물: 하이퍼리퀴드 trade.xyz 의 주식·지수 무기한선물 미결제약정과 펀딩비.
    방문자 수를 탭하면(한 번 연 기기는 라이징타임이 켜질 때) liq-gate.js 가 이 파일을 불러와요. 서버 데이터는 메모리에만 두고 저장하지 않아요. */
 (function () {
@@ -32,7 +33,7 @@
   };
   var MINS = [0, 10000, 100000, 1000000];
   var THRS = [250000, 500000, 1000000, 2000000, 5000000, 10000000];
-  var DEF = { win: 'h1', min: 10000, alert: true, thr: 1000000, sound: false, notif: false, bg: true, tab: 'coin', cat: 'all' };
+  var DEF = { win: 'h1', min: 10000, alert: true, thr: 1000000, sound: false, notif: false, bg: true, tab: 'coin', cat: 'all', hspan: 'd1' };
 
   // ═══ 유틸 ═══
   function now() { return Date.now(); }
@@ -640,6 +641,7 @@
       '<div class="lq-wrap">' +
         '<div class="lq-tabs" role="tablist">' +
           '<button type="button" role="tab" data-tab="coin">코인 청산</button>' +
+          '<button type="button" role="tab" data-tab="map">청산 지도</button>' +
           '<button type="button" role="tab" data-tab="stock">주식 선물</button>' +
         '</div>' +
 
@@ -706,6 +708,42 @@
           '</div>' +
         '</section>' +
 
+        // ── 청산 지도 ──
+        '<section id="lq-p-map" hidden>' +
+          '<div class="lq-seg" id="lq-hspan" role="group" aria-label="기간">' +
+            Object.keys(HSPANS).map(function (k) { return '<button type="button" data-hspan="' + k + '">' + HSPANS[k].label + '</button>'; }).join('') +
+          '</div>' +
+          '<div class="lq-card">' +
+            '<div class="lq-hero-l">비트코인 현재가</div>' +
+            '<div class="lq-hero" id="lq-hm-px">—</div>' +
+            '<div class="lq-hero-s" id="lq-hm-src">불러오는 중…</div>' +
+            '<div class="lq-kpis">' +
+              '<div class="lq-kpi"><div class="lq-kpi-l"><span class="lq-sw S"></span>위쪽 숏 청산 최대</div><div class="lq-kpi-v" id="lq-hm-up">—</div><div class="lq-kpi-s" id="lq-hm-ups"></div></div>' +
+              '<div class="lq-kpi"><div class="lq-kpi-l"><span class="lq-sw L"></span>아래쪽 롱 청산 최대</div><div class="lq-kpi-v" id="lq-hm-dn">—</div><div class="lq-kpi-s" id="lq-hm-dns"></div></div>' +
+            '</div>' +
+            '<div class="lq-split" id="lq-hm-split" role="img"></div>' +
+            '<div class="lq-hm-bal" id="lq-hm-bal"></div>' +
+          '</div>' +
+          '<div class="lq-card lq-hm-card">' +
+            '<div class="lq-card-h"><span class="lq-card-t">가격대별 청산 지도 · 추정</span>' +
+              '<div class="lq-legend"><span><span class="lq-sw S"></span>숏</span><span><span class="lq-sw L"></span>롱</span></div></div>' +
+            '<div class="lq-srvmsg" id="lq-hm-msg" hidden></div>' +
+            '<div class="lq-hm" id="lq-hm"><canvas id="lq-hm-c" tabindex="0" role="img" aria-label="비트코인 청산 지도"></canvas>' +
+              '<div class="lq-hm-empty" id="lq-hm-empty" hidden></div><div class="lq-tip" id="lq-hm-tip" hidden></div></div>' +
+            '<div class="lq-hm-leg"><span>적음</span><i></i><span>많음</span></div>' +
+            '<div class="lq-hm-help">밝은 띠일수록 그 가격에 닿으면 청산될 포지션이 많아요. 흰 선은 가격, 점선은 현재가, 오른쪽 막대는 지금 남아 있는 양이에요. 누르면 금액이 보여요.</div>' +
+            '<button class="lq-link" type="button" data-act="htable" id="lq-hm-tbtn" hidden>표로 보기</button>' +
+            '<div id="lq-hm-table"></div>' +
+          '</div>' +
+          '<div class="lq-notes">' +
+            '<p>· 실제 청산 주문이 아니라 추정이에요. 거래소는 포지션이 어느 가격에서 청산되는지 공개하지 않아서, 공개된 미결제약정과 가격으로 계산해요.</p>' +
+            '<p>· 계산: 5분마다 미결제약정(OKX·바이빗·게이트 BTC USDT 무기한)이 늘면, 그 5분 동안의 가격에 롱과 숏이 그만큼 새로 들어왔다고 봐요. 레버리지는 5·10·25·50·100배가 30·25·20·15·10%씩이라고 가정해 청산 가격을 구해요. 미결제약정이 줄면 남은 포지션을 같은 비율로 줄이고, 가격이 이미 닿은 청산 가격은 지워요.</p>' +
+            '<p>· 위쪽(파랑)은 가격이 오르면 청산되는 숏, 아래쪽(빨강)은 가격이 내리면 청산되는 롱이에요. 청산이 몰린 가격으로 가격이 끌려가기도 하지만, 꼭 그쪽으로 간다는 뜻은 아니에요.</p>' +
+            '<p>· 맨 위 요약(가장 많은 곳 · 5% 합계)과 표는 현재가 ±5% 안을 0.5% 가격대로 묶어 계산해요. 그래서 기간(12시간·1일·3일)을 바꿔도 같아요.</p>' +
+            '<p>· 바이낸스·비트겟 등은 서버 접속을 막아서 빠져 있어요. 그래서 금액은 시장 전체보다 작게 나와요. 서버가 7일치를 모아 두고, 이 화면은 1분마다 새로 받아요.</p>' +
+          '</div>' +
+        '</section>' +
+
         // ── 주식 선물 ──
         '<section id="lq-p-stock" hidden>' +
           '<div class="lq-chips" id="lq-cat" role="group" aria-label="분류" style="margin-bottom:12px"></div>' +
@@ -742,12 +780,14 @@
         else if (a === 'table') { st.showTable = !st.showTable; renderMain(); }
         else if (a === 'clear') clearData();
         else if (a === 'more') { stock.all = true; renderStock(); }
+        else if (a === 'htable') { heat.showTable = !heat.showTable; heatRender(); }
         return;
       }
       if (b.hasAttribute('data-tab')) { setTab(b.getAttribute('data-tab')); return; }
       if (b.hasAttribute('data-win')) { cfg.win = b.getAttribute('data-win'); st.hi = -1; saveCfg(); renderMain(); return; }
       if (b.hasAttribute('data-min')) { cfg.min = +b.getAttribute('data-min'); saveCfg(); lastFeedTop = null; renderFeed(); renderSettings(); srvPoll(); return; }
       if (b.hasAttribute('data-cat')) { cfg.cat = b.getAttribute('data-cat'); stock.all = false; saveCfg(); renderStock(); return; }
+      if (b.hasAttribute('data-hspan')) { cfg.hspan = b.getAttribute('data-hspan'); saveCfg(); heatRender(); return; }
     }
     root.addEventListener('click', act);
 
@@ -765,17 +805,20 @@
         renderSettings(p === 'granted' ? '' : '알림이 꺼져 있어요. 휴대폰 설정에서 알림을 허용해 주세요.');
       });
     });
-    window.addEventListener('resize', function () { if (st.open) renderMain(); });
+    window.addEventListener('resize', function () { if (st.open) { renderMain(); heatRender(); } });
     document.addEventListener('keydown', function (e) { if (st.open && e.key === 'Escape') close(); });
+    heatBind();
   }
 
   function setTab(t) {
-    cfg.tab = t === 'stock' ? 'stock' : 'coin'; saveCfg();
+    cfg.tab = t === 'stock' || t === 'map' ? t : 'coin'; saveCfg();
     var tabs = root.querySelectorAll('[data-tab]');
     for (var i = 0; i < tabs.length; i++) tabs[i].setAttribute('aria-selected', String(tabs[i].getAttribute('data-tab') === cfg.tab));
     $('#lq-p-coin').hidden = cfg.tab !== 'coin';
+    $('#lq-p-map').hidden = cfg.tab !== 'map';
     $('#lq-p-stock').hidden = cfg.tab !== 'stock';
     if (cfg.tab === 'stock' && st.open) stockStart(); else stockStop();
+    if (cfg.tab === 'map' && st.open) heatStart(); else heatStop();
     if (cfg.tab === 'coin') renderMain();
     root.scrollTop = 0;
   }
@@ -1116,6 +1159,424 @@
       '<div class="lq-empty">이 분류에 해당하는 종목이 없어요</div>';
   }
 
+  // ═══ 청산 지도 (비트코인) ═══
+  // 수집 서버가 5분마다 모은 BTC 가격(게이트)과 미결제약정(OKX·바이빗·게이트 USDT 무기한)으로 가격대별 청산 물량을 추정해요.
+  //  · 미결제약정이 늘면: 그 5분 동안의 가격에 롱과 숏이 같은 크기로 새로 들어왔다고 보고, 레버리지별 청산 가격에 금액을 쌓아요.
+  //  · 줄면: 남아 있는 포지션을 같은 비율로 줄여요.   · 가격이 닿은 청산 가격의 포지션은 청산된 것으로 보고 지워요.
+  // 실제 청산 주문이 아니라 공개 데이터로 만든 추정치예요. 7일 기록을 모두 계산하고, 고른 기간만 그려요.
+  var HSPANS = {
+    h12: { n: 144, label: '12시간', tick: 3 },
+    d1:  { n: 288, label: '1일',    tick: 6 },
+    d3:  { n: 864, label: '3일',    tick: 24 }
+  };
+  var HLEV = [[5, 0.30], [10, 0.25], [25, 0.20], [50, 0.15], [100, 0.10]];   // [레버리지, 비중]
+  var HMMR = 0.005;                                                           // 유지증거금률
+  var HPOLL = 60000;
+  var HKEEP = 7 * 24 * 3600 * 1000;
+  var HBAND = 0.005;                                                          // 요약·표는 0.5% 가격대로 묶어요
+  var HGAMMA = 1.5;                                                           // 클수록 큰 물량만 밝게
+  var HSTOPS = ['#440154', '#3b528b', '#21918c', '#5ec962', '#fde725'];       // 어두운 보라 → 청록 → 노랑 (많을수록 밝게)
+  var HSRCN = { ok: 'OKX', bb: '바이빗', gt: '게이트' };
+  var heat = { rows: new Map(), at: 0, fullAt: 0, srvNow: 0, st: null, err: '', busy: false, timer: null, m: null, img: null, lay: null, hi: null, showTable: false };
+  var hLut = null;
+
+  function heatLut() {
+    if (hLut) return hLut;
+    var s = HSTOPS.map(function (h) { return [parseInt(h.substr(1, 2), 16), parseInt(h.substr(3, 2), 16), parseInt(h.substr(5, 2), 16)]; });
+    hLut = new Uint8Array(256 * 3);
+    for (var i = 0; i < 256; i++) {
+      var x = i / 255 * (s.length - 1), k = Math.min(s.length - 2, Math.floor(x)), f = x - k;
+      for (var c = 0; c < 3; c++) hLut[i * 3 + c] = Math.round(s[k][c] + (s[k + 1][c] - s[k][c]) * f);
+    }
+    return hLut;
+  }
+  function hSpan() { return HSPANS[cfg.hspan] ? cfg.hspan : 'd1'; }
+
+  // ── 받기: 처음(또는 30분마다)은 7일 전부, 그다음은 1분마다 최근 것만 ──
+  function heatStart() {
+    clearInterval(heat.timer);
+    heat.timer = setInterval(function () { if (!document.hidden) heatFetch(); }, HPOLL);
+    if (!heat.at || now() - heat.at > HPOLL - 2000) heatFetch();
+    heatRender();
+  }
+  function heatStop() { clearInterval(heat.timer); heat.timer = null; }
+  function heatFetch() {
+    if (heat.busy) return;
+    var k = srvKey();
+    if (!k) { heat.err = 'key'; heatRender(); return; }
+    var lastT = 0;
+    heat.rows.forEach(function (r, t) { if (t > lastT) lastT = t; });
+    var full = !lastT || now() - heat.fullAt > 30 * 60000;
+    heat.busy = true;
+    fetchJSON(SRV + '/v1/heat', 25000, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ k: k, since: full ? 0 : lastT - 15 * 60000 }) })
+      .then(function (j) {
+        if (!j || j.v !== 1 || !Array.isArray(j.r)) throw new Error('format');   // 서비스워커가 오프라인일 때 주는 {} 도 여기로
+        var m = full ? new Map() : heat.rows;
+        j.r.forEach(function (r) { if (Array.isArray(r) && r.length >= 8 && r[0] > 0 && r[0] % BKT === 0) m.set(r[0], r); });
+        var srvNow = +j.now || now(), lim = srvNow - HKEEP - BKT;
+        m.forEach(function (r, t) { if (t < lim) m.delete(t); });
+        heat.rows = m; heat.srvNow = srvNow; heat.st = j.st || null;
+        heat.at = now(); heat.err = '';
+        if (full) heat.fullAt = heat.at;
+      })
+      .catch(function (e) { heat.err = /HTTP 401/.test(String(e && e.message)) ? 'key' : 'net'; })
+      .then(function () { heat.busy = false; heatRender(); });
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && st.open && cfg.tab === 'map' && now() - heat.at > HPOLL - 2000) heatFetch();
+  });
+
+  // ── 계산 ──
+  function heatRows() {
+    var rows = [];
+    heat.rows.forEach(function (r) { if (r[2] > 0 && r[3] > 0 && r[4] > 0) rows.push(r); });
+    rows.sort(function (a, b) { return a[0] - b[0]; });
+    return rows;
+  }
+  // 7일 기록을 처음부터 따라가며 가격 줄(R개, pmin~pmax)마다 남은 롱·숏 청산 금액을 셈.
+  // C > 0 이면 tStart 부터 시간 칸(C개)마다 그 시각의 상태를 남겨요 (한 칸에 여러 5분이 들어가면 가장 큰 값).
+  function heatRun(rows, R, pmin, pmax, tStart, C, nSteps) {
+    var dp = (pmax - pmin) / R, i, k;
+    function rowOf(p) { return Math.floor((p - pmin) / dp); }
+    var L = new Float64Array(R), S = new Float64Array(R), g = 1, maxL = -1, minS = R;
+    var cL = new Float32Array(C * R), cS = new Float32Array(C * R);
+    var cc = new Float64Array(C), ct = new Float64Array(C), cn = new Uint16Array(C);
+    var last = [0, 0, 0], prev = null;
+    function sweep(c) {   // 이 봉의 저가 아래로는 롱, 고가 위로는 숏 청산 가격이 닿았어요
+      var a = rowOf(c[3]), b = rowOf(c[2]), q;
+      if (maxL >= 0 && a <= maxL) { for (q = Math.max(0, a); q <= maxL; q++) L[q] = 0; maxL = Math.max(-1, a - 1); }
+      if (minS < R && b >= minS) { for (q = minS; q <= Math.min(R - 1, b); q++) S[q] = 0; minS = Math.min(R, b + 1); }
+    }
+    for (i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      if (prev) sweep(prev);
+      // 미결제약정 변화 (거래소마다 마지막 값과 비교: 빠진 칸·늦게 시작한 거래소가 급변으로 보이지 않게)
+      var up = 0, down = 0, base = 0;
+      for (var x = 0; x < 3; x++) {
+        var v = r[5 + x];
+        if (!(v > 0)) continue;
+        if (last[x] > 0) { var d = v - last[x]; base += last[x]; if (d > 0) up += d; else down -= d; }
+        last[x] = v;
+      }
+      if (prev && down > 0 && base > 0) {
+        var f = 1 - down / base;
+        if (f <= 0) { L = new Float64Array(R); S = new Float64Array(R); g = 1; maxL = -1; minS = R; }
+        else { g *= f; if (g < 1e-9) { for (k = 0; k < R; k++) { L[k] *= g; S[k] *= g; } g = 1; } }
+      }
+      if (prev && up > 0) {
+        var p = (prev[2] + prev[3] + prev[4]) / 3, amt0 = up * p / g;   // 새 포지션(달러) — 지난 5분 봉 가격에 들어옴
+        var ent = [[(prev[3] + p) / 2, 0.25], [p, 0.5], [(prev[2] + p) / 2, 0.25]];
+        for (var e = 0; e < 3; e++) {
+          for (var q = 0; q < HLEV.length; q++) {
+            var lev = HLEV[q][0], amt = amt0 * ent[e][1] * HLEV[q][1];
+            var a = rowOf(ent[e][0] * (1 - 1 / lev + HMMR)), b = rowOf(ent[e][0] * (1 + 1 / lev - HMMR));
+            if (a >= 0 && a < R) { L[a] += amt; if (a > maxL) maxL = a; }
+            if (b >= 0 && b < R) { S[b] += amt; if (b < minS) minS = b; }
+          }
+        }
+      }
+      if (C && r[0] >= tStart) {
+        var col = Math.min(C - 1, Math.floor((r[0] - tStart) / BKT * C / nSteps)), o = col * R;
+        for (k = 0; k <= maxL; k++) { var vl = L[k] * g; if (vl > cL[o + k]) cL[o + k] = vl; }
+        for (k = Math.max(0, minS); k < R; k++) { var vs = S[k] * g; if (vs > cS[o + k]) cS[o + k] = vs; }
+        cc[col] = r[4]; ct[col] = r[0]; cn[col]++;
+      }
+      prev = r;
+    }
+    sweep(prev);   // 지금 만들어지는 5분 봉이 이미 닿은 곳도 지움
+    var pL = new Float64Array(R), pS = new Float64Array(R);
+    for (k = 0; k < R; k++) { pL[k] = L[k] * g; pS[k] = S[k] * g; }
+    for (var c2 = 1; c2 < C; c2++) {   // 기록이 빠진 칸은 앞 칸을 이어 그림
+      if (cn[c2] || !cn[c2 - 1]) continue;
+      cL.set(cL.subarray((c2 - 1) * R, c2 * R), c2 * R); cS.set(cS.subarray((c2 - 1) * R, c2 * R), c2 * R);
+      cc[c2] = cc[c2 - 1]; ct[c2] = ct[c2 - 1]; cn[c2] = 0;
+    }
+    return { R: R, C: C, pmin: pmin, pmax: pmax, dp: dp, cL: cL, cS: cS, cc: cc, ct: ct, cn: cn, pL: pL, pS: pS };
+  }
+  // 지도: 고른 기간의 가격 범위(최저·최고에서 5% 더, 현재가 ±6%는 늘 보이게) × 최대 Cmax개 시간 칸
+  function heatModel(spanKey, R, Cmax) {
+    var rows = heatRows();
+    if (rows.length < 2) return null;
+    var sp = HSPANS[spanKey], tEnd = rows[rows.length - 1][0];
+    var tStart = Math.max(rows[0][0], tEnd - (sp.n - 1) * BKT);
+    var nSteps = Math.round((tEnd - tStart) / BKT) + 1, C = Math.max(1, Math.min(Cmax, nSteps));
+    var cur = rows[rows.length - 1][4], lo = Infinity, hi = 0;
+    for (var i = 0; i < rows.length; i++) if (rows[i][0] >= tStart) { if (rows[i][3] < lo) lo = rows[i][3]; if (rows[i][2] > hi) hi = rows[i][2]; }
+    var m = heatRun(rows, R, Math.min(lo * 0.95, cur * 0.94), Math.max(hi * 1.05, cur * 1.06), tStart, C, nSteps);
+    m.sp = sp; m.tStart = tStart; m.tEnd = tEnd; m.nSteps = nSteps; m.cur = cur; m.n = rows.length; m.firstT = rows[0][0];
+    // 요약·표는 기간과 상관없이 같은 기준: 현재가 ±5%를 0.05% 줄로 계산해서 0.5% 가격대로 묶어요
+    m.b = heatBands(heatRun(rows, 200, cur * 0.95, cur * 1.05, 0, 0, 0), cur);
+    return m;
+  }
+  // 0.5% 가격대: 위(숏) up[j] = 현재가 +j×0.5% ~ +(j+1)×0.5%, 아래(롱) dn[j]
+  function heatBands(z, cur) {
+    var bw = cur * HBAND, n = Math.round(0.05 / HBAND), up = [], dn = [], j;
+    for (j = 0; j < n; j++) { up[j] = 0; dn[j] = 0; }
+    for (var r = 0; r < z.R; r++) {
+      var p = z.pmin + (r + 0.5) * z.dp;
+      if (z.pS[r] > 0 && p > cur) { j = Math.min(n - 1, Math.floor((p - cur) / bw)); up[j] += z.pS[r]; }
+      if (z.pL[r] > 0 && p < cur) { j = Math.min(n - 1, Math.floor((cur - p) / bw)); dn[j] += z.pL[r]; }
+    }
+    function best(a) { var bj = -1; for (var k = 0; k < a.length; k++) if (a[k] > 0 && (bj < 0 || a[k] > a[bj])) bj = k; return bj; }
+    function sum(a) { var t = 0; for (var k = 0; k < a.length; k++) t += a[k]; return t; }
+    return { bw: bw, up: up, dn: dn, bu: best(up), bd: best(dn), su5: sum(up), sd5: sum(dn) };
+  }
+  function heatImage(m) {
+    // 밝기 기준: 값이 있는 칸 중 상위 0.5% (몇 칸 때문에 전체가 어두워지지 않게)
+    var n = m.C * m.R, nz = 0, i, v;
+    for (i = 0; i < n; i++) if (m.cL[i] + m.cS[i] > 0) nz++;
+    var all = new Float32Array(nz), j = 0;
+    for (i = 0; i < n; i++) { v = m.cL[i] + m.cS[i]; if (v > 0) all[j++] = v; }
+    all.sort();
+    var vmax = nz ? all[Math.min(nz - 1, Math.floor(nz * 0.995))] : 0;
+    var lut = heatLut(), cv = document.createElement('canvas');
+    cv.width = m.C; cv.height = m.R;
+    var cx = cv.getContext('2d'), img = cx.createImageData(m.C, m.R), d = img.data;
+    for (var c = 0; c < m.C; c++) {
+      for (var r = 0; r < m.R; r++) {
+        var t = vmax > 0 ? Math.min(1, (m.cL[c * m.R + r] + m.cS[c * m.R + r]) / vmax) : 0;
+        var li = Math.round(Math.pow(t, HGAMMA) * 255) * 3, o = ((m.R - 1 - r) * m.C + c) * 4;
+        d[o] = lut[li]; d[o + 1] = lut[li + 1]; d[o + 2] = lut[li + 2]; d[o + 3] = 255;
+      }
+    }
+    cx.putImageData(img, 0, 0);
+    m.vmax = vmax;
+    return cv;
+  }
+  function niceStep(v) {
+    var e = Math.pow(10, Math.floor(Math.log(v) / Math.LN10)), x = v / e;
+    return (x <= 1 ? 1 : x <= 2 ? 2 : x <= 2.5 ? 2.5 : x <= 5 ? 5 : 10) * e;
+  }
+  function p0(p) { return Math.round(p).toLocaleString('en-US'); }
+  function hmd(t) { var d = new Date(t); return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + hm(t); }
+
+  // ── 그리기 ──
+  function heatRender() {
+    if (!root || !st.open || cfg.tab !== 'map') return;
+    var sk = hSpan(), btns = root.querySelectorAll('[data-hspan]');
+    for (var i = 0; i < btns.length; i++) btns[i].setAttribute('aria-pressed', String(btns[i].getAttribute('data-hspan') === sk));
+    var box = $('#lq-hm'), W = Math.max(280, Math.round(box.clientWidth || 340)), H = W < 360 ? 330 : 360;
+    var lay = { W: W, H: H, x0: 46, y0: 10, pw: 58, pb: 24 };
+    lay.plotW = W - lay.x0 - lay.pw; lay.plotH = H - lay.y0 - lay.pb;
+    var R = Math.round(lay.plotH / 2), Cmax = Math.round(lay.plotW), key = sk + '|' + R + '|' + Cmax, dkey = key + '|' + heat.at;
+    if (!heat.m || heat.m.dkey !== dkey) {
+      var keep = heat.m && heat.m.key === key ? heat.hi : null;   // 1분마다 새로 받아도 같은 화면이면 누른 곳 유지
+      heat.m = heatModel(sk, R, Cmax);
+      heat.hi = heat.m ? keep : null;
+      if (heat.m) { heat.m.key = key; heat.m.dkey = dkey; heat.img = heatImage(heat.m); }
+    }
+    heat.lay = lay;
+    var m = heat.m, msg = $('#lq-hm-msg'), empty = $('#lq-hm-empty');
+    var errTxt = heat.err === 'key' ? '수집 서버 열쇠가 맞지 않아요.' : heat.err ? '청산 지도를 불러오지 못했어요. 잠시 뒤 다시 시도해요.' : '';
+    msg.hidden = !(errTxt && m); msg.textContent = errTxt;
+    var few = m && m.n < 24;
+    if (!m || few) {
+      empty.hidden = false;
+      empty.textContent = !m && errTxt ? errTxt : !heat.at ? '불러오는 중…' : '데이터를 모으는 중이에요. 잠시 뒤 다시 열어 주세요.';
+    } else empty.hidden = true;
+    heatSummary(m && !few ? m : null);
+    if (heat.hi && m && !few) heatShow(heat.hi); else { heat.hi = null; $('#lq-hm-tip').hidden = true; heatDraw(); }
+    heatTable(m && !few ? m : null);
+  }
+  function heatSummary(m) {
+    var b = m && m.b;
+    $('#lq-hm-px').textContent = m ? '$' + p0(m.cur) : '—';
+    var st2 = heat.st || {}, miss = [];
+    ['ok', 'bb', 'gt'].forEach(function (s) { var x = st2[s]; if (!x || !x.last || heat.srvNow - x.last > 30 * 60000) miss.push(HSRCN[s]); });
+    var base = st2.px && st2.px.at ? st2.px.at : m ? m.tEnd : 0;
+    $('#lq-hm-src').textContent = m ? 'OKX·바이빗·게이트 BTC 무기한 · ' + hm(base) + ' 기준' + (miss.length && miss.length < 3 ? ' · ' + miss.join('·') + ' 빠짐' : '') :
+      (heat.err ? '불러오지 못했어요' : '불러오는 중…');
+    function kpi(id, j, sgn, arr) {
+      var v = $('#lq-hm-' + id), s = $('#lq-hm-' + id + 's');
+      if (!m || j < 0) { v.textContent = '—'; s.textContent = m ? '5% 안에 없어요' : ''; return; }
+      var p = m.cur + sgn * (j + 0.5) * b.bw;
+      v.textContent = p0(p);
+      s.textContent = (sgn > 0 ? '+' : '−') + ((j + 0.5) * HBAND * 100).toFixed(1) + '% · 약 ' + usd(arr[j]);
+    }
+    kpi('up', b ? b.bu : -1, 1, b ? b.up : []);
+    kpi('dn', b ? b.bd : -1, -1, b ? b.dn : []);
+    var sp = $('#lq-hm-split'), bal = $('#lq-hm-bal'), T = b ? b.su5 + b.sd5 : 0;
+    sp.classList.toggle('lq-nodata', !T);
+    sp.innerHTML = T ? (b.sd5 > 0 ? '<i class="L" style="flex:' + b.sd5 + ' 1 0"></i>' : '') + (b.su5 > 0 ? '<i class="S" style="flex:' + b.su5 + ' 1 0"></i>' : '') : '';
+    sp.setAttribute('aria-label', T ? '5% 안 롱 ' + Math.round(b.sd5 / T * 100) + '%, 숏 ' + Math.round(b.su5 / T * 100) + '%' : '데이터 없음');
+    bal.innerHTML = T ? '<span><span class="lq-sw L"></span>5% 내리면 롱 <b>' + usd(b.sd5) + '</b></span><span><span class="lq-sw S"></span>5% 오르면 숏 <b>' + usd(b.su5) + '</b></span>' : '';
+  }
+  function heatDraw() {
+    var cv = $('#lq-hm-c'), lay = heat.lay, m = heat.m;
+    if (!cv || !lay) return;
+    var W = lay.W, H = lay.H, dpr = Math.min(3, window.devicePixelRatio || 1);
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    cv.style.height = H + 'px';
+    var ctx = cv.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    var x0 = lay.x0, y0 = lay.y0, pw = lay.plotW, ph = lay.plotH, xp = x0 + pw;
+    ctx.fillStyle = HSTOPS[0]; ctx.fillRect(x0, y0, pw, ph);
+    if (!m || m.n < 24) { cv.setAttribute('aria-label', '비트코인 청산 지도: 데이터 없음'); return; }
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(heat.img, 0, 0, m.C, m.R, x0, y0, pw, ph);
+    function yOf(p) { return y0 + ph - (p - m.pmin) / (m.pmax - m.pmin) * ph; }
+    function xOf(c) { return x0 + (c + 0.5) * pw / m.C; }
+    ctx.font = '10px -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif';
+    ctx.textBaseline = 'middle';
+    // 가격 눈금 (왼쪽)
+    var step = niceStep((m.pmax - m.pmin) / 6), yc = yOf(m.cur);
+    ctx.textAlign = 'right';
+    for (var p = Math.ceil(m.pmin / step) * step; p <= m.pmax; p += step) {
+      var y = Math.round(yOf(p)) + 0.5;
+      ctx.fillStyle = 'rgba(255,255,255,.07)'; ctx.fillRect(x0, y - 0.5, pw, 1);
+      if (Math.abs(y - yc) > 13 && y > y0 + 5 && y < y0 + ph - 5) { ctx.fillStyle = '#a0a0a0'; ctx.fillText(p0(p), x0 - 6, y); }
+    }
+    // 가격 흐름 (흰 선, 어두운 테두리)
+    ctx.beginPath();
+    var started = false;
+    for (var c = 0; c < m.C; c++) {
+      if (!m.ct[c]) continue;
+      var xx = xOf(c), yy = yOf(m.cc[c]);
+      if (!started) { ctx.moveTo(xx, yy); started = true; } else ctx.lineTo(xx, yy);
+    }
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.lineWidth = 3.5; ctx.stroke();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke();
+    // 오른쪽: 지금 남아 있는 가격대별 청산 (위 숏 · 아래 롱)
+    var pmaxv = 0, r;
+    for (r = 0; r < m.R; r++) { if (m.pL[r] > pmaxv) pmaxv = m.pL[r]; if (m.pS[r] > pmaxv) pmaxv = m.pS[r]; }
+    var rh = ph / m.R, bwMax = lay.pw - 6;
+    ctx.fillStyle = '#0a0a0a'; ctx.fillRect(xp, y0, lay.pw, ph);
+    if (pmaxv > 0) {
+      for (r = 0; r < m.R; r++) {
+        var yr = y0 + ph - (r + 1) * rh;
+        if (m.pS[r] > 0) { ctx.fillStyle = '#3b82f6'; ctx.fillRect(xp + 1, yr, Math.max(1, m.pS[r] / pmaxv * bwMax), rh); }
+        if (m.pL[r] > 0) { ctx.fillStyle = '#ef4444'; ctx.fillRect(xp + 1, yr, Math.max(1, m.pL[r] / pmaxv * bwMax), rh); }
+      }
+    }
+    // 가장 많이 몰린 가격대 표시 (지도 오른쪽 끝)
+    var b = m.b;
+    [[b.bu, 1, '#3b82f6', b.up], [b.bd, -1, '#ef4444', b.dn]].forEach(function (z) {
+      if (z[0] < 0) return;
+      var pc = m.cur + z[1] * (z[0] + 0.5) * b.bw, y = yOf(pc);
+      if (y < y0 + 8 || y > y0 + ph - 8) return;
+      var txt = p0(pc) + ' · ' + usd(z[3][z[0]]);
+      var tw = ctx.measureText(txt).width + 16, tx = xp - tw - 4;
+      ctx.fillStyle = 'rgba(0,0,0,.72)'; heatRound(ctx, tx, y - 9, tw, 18, 9); ctx.fill();
+      ctx.fillStyle = z[2]; ctx.beginPath(); ctx.arc(tx + 8, y, 3, 0, 7); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.fillText(txt, tx + 14, y + 0.5);
+    });
+    // 현재가 (점선 + 왼쪽 표시)
+    var yC = Math.round(yc) + 0.5;
+    ctx.setLineDash([3, 3]); ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x0, yC); ctx.lineTo(W, yC); ctx.stroke(); ctx.setLineDash([]);
+    var lbl = p0(m.cur);
+    ctx.font = '600 10px -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif';
+    var lw = Math.max(x0 - 2, ctx.measureText(lbl).width + 8);
+    ctx.fillStyle = '#fff'; heatRound(ctx, x0 - lw - 1, yC - 8, lw, 16, 4); ctx.fill();
+    ctx.fillStyle = '#000'; ctx.textAlign = 'center'; ctx.fillText(lbl, x0 - lw / 2 - 1, yC + 0.5);
+    ctx.font = '10px -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif';
+    // 시간 눈금 (아래)
+    var tk = m.sp.tick * 3600000, ty = y0 + ph + 13, span = m.nSteps * BKT;
+    function xT(t) { return x0 + (t - m.tStart + BKT / 2) / span * pw; }
+    ctx.fillStyle = '#a0a0a0'; ctx.textAlign = 'center';
+    var t0 = new Date(m.tStart); t0.setMinutes(0, 0, 0);
+    for (var t = t0.getTime() + 3600000; t <= m.tEnd; t += 3600000) {
+      var dd = new Date(t), hh = dd.getHours();
+      if (tk >= 86400000 ? hh !== 0 : hh % m.sp.tick !== 0) continue;
+      var xt = xT(t);
+      if (xt < x0 + 16 || xt > xp - 44) continue;
+      ctx.fillRect(Math.round(xt), y0 + ph, 1, 3);
+      ctx.fillText(tk >= 86400000 || hh === 0 ? (dd.getMonth() + 1) + '/' + dd.getDate() : pad2(hh) + ':00', xt, ty);
+    }
+    ctx.textAlign = 'right'; ctx.fillText('지금', xp, ty);
+    // 누른 곳 표시
+    var hi = heat.hi;
+    if (hi && hi.area === 'map' && hi.c >= m.C) hi.c = m.C - 1;
+    if (hi) {
+      ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = 1;
+      var yh = Math.round(y0 + ph - (hi.r + 0.5) * rh) + 0.5;
+      ctx.beginPath(); ctx.moveTo(hi.area === 'map' ? x0 : xp, yh); ctx.lineTo(W, yh); ctx.stroke();
+      if (hi.area === 'map') { var xh = Math.round(xOf(hi.c)) + 0.5; ctx.beginPath(); ctx.moveTo(xh, y0); ctx.lineTo(xh, y0 + ph); ctx.stroke(); }
+    }
+    cv.setAttribute('aria-label', '비트코인 청산 지도, 최근 ' + m.sp.label + '. 현재가 ' + p0(m.cur) + '달러. ' +
+      (b.bu >= 0 ? '위쪽 숏 청산이 가장 많은 곳 ' + p0(m.cur + (b.bu + 0.5) * b.bw) + '달러 약 ' + usd(b.up[b.bu]) + '. ' : '') +
+      (b.bd >= 0 ? '아래쪽 롱 청산이 가장 많은 곳 ' + p0(m.cur - (b.bd + 0.5) * b.bw) + '달러 약 ' + usd(b.dn[b.bd]) + '.' : ''));
+  }
+  function heatRound(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y); ctx.closePath();
+  }
+  // 누르면: 지도는 그 시각·가격의 추정 청산, 오른쪽 막대는 그 가격대와 현재가부터 거기까지의 합계
+  function heatPick(clientX, clientY) {
+    var cv = $('#lq-hm-c'), lay = heat.lay, m = heat.m;
+    if (!cv || !lay || !m || m.n < 24) return null;
+    var rc = cv.getBoundingClientRect(), x = (clientX - rc.left) * (lay.W / rc.width), y = (clientY - rc.top) * (lay.H / rc.height);
+    if (y < lay.y0 || y > lay.y0 + lay.plotH || x < lay.x0) return null;
+    var r = Math.min(m.R - 1, Math.max(0, Math.floor((lay.y0 + lay.plotH - y) / lay.plotH * m.R)));
+    if (x <= lay.x0 + lay.plotW) return { area: 'map', c: Math.min(m.C - 1, Math.floor((x - lay.x0) / lay.plotW * m.C)), r: r };
+    return { area: 'prof', r: r };
+  }
+  function heatShow(hi) {
+    heat.hi = hi;
+    heatDraw();
+    var tip = $('#lq-hm-tip'), m = heat.m, lay = heat.lay;
+    if (!hi || !m || m.n < 24) { tip.hidden = true; return; }
+    var p = m.pmin + (hi.r + 0.5) * m.dp, d = (p / m.cur - 1) * 100, html;
+    if (hi.area === 'map') {
+      var vL = m.cL[hi.c * m.R + hi.r], vS = m.cS[hi.c * m.R + hi.r], side = vS > vL ? 'S' : 'L', v = Math.max(vL, vS);
+      html = '<div class="lq-tip-t">' + (m.ct[hi.c] ? hmd(m.ct[hi.c]) : '') + ' · ' + p0(p) + '</div>' +
+        '<div class="lq-tip-r">' + (v > 0 ? '<span class="lq-key ' + side + '"></span><b>' + usd(v) + '</b><em>' + (side === 'S' ? '숏' : '롱') + ' 청산 추정</em>' :
+          '<em>남은 청산 추정 없음</em>') + '</div>';
+    } else {
+      var above = p > m.cur, amt = above ? m.pS[hi.r] : m.pL[hi.r], cum = 0, k;
+      if (above) { for (k = 0; k <= hi.r; k++) if (m.pmin + (k + 0.5) * m.dp > m.cur) cum += m.pS[k]; }
+      else { for (k = hi.r; k < m.R; k++) if (m.pmin + (k + 0.5) * m.dp < m.cur) cum += m.pL[k]; }
+      html = '<div class="lq-tip-t">' + p0(p) + ' (' + (d > 0 ? '+' : '−') + Math.abs(d).toFixed(1) + '%)</div>' +
+        '<div class="lq-tip-r"><span class="lq-key ' + (above ? 'S' : 'L') + '"></span><b>' + usd(amt) + '</b><em>이 가격 ' + (above ? '숏' : '롱') + ' 청산</em></div>' +
+        '<div class="lq-tip-r"><span class="lq-key ' + (above ? 'S' : 'L') + '"></span><b>' + usd(cum) + '</b><em>여기까지 ' + (above ? '오르면' : '내리면') + ' 합계</em></div>';
+    }
+    tip.innerHTML = html;
+    tip.hidden = false;
+    var box = $('#lq-hm'), sx = box.clientWidth / lay.W, tw = tip.offsetWidth || 150, th = tip.offsetHeight || 50;
+    var cx = (hi.area === 'map' ? lay.x0 + (hi.c + 0.5) * lay.plotW / m.C : lay.x0 + lay.plotW + lay.pw / 2) * sx;
+    var cy = (lay.y0 + lay.plotH - (hi.r + 0.5) * lay.plotH / m.R) * sx;
+    tip.style.left = Math.max(tw / 2 + 2, Math.min(box.clientWidth - tw / 2 - 2, cx)) + 'px';
+    tip.style.top = (cy > th + 24 ? cy - th - 12 : cy + 12) + 'px';
+  }
+  function heatTable(m) {
+    var btn = $('#lq-hm-tbtn'), box = $('#lq-hm-table');
+    btn.hidden = !m;
+    btn.textContent = heat.showTable ? '표 닫기' : '표로 보기';
+    if (!m || !heat.showTable) { box.innerHTML = ''; return; }
+    var b = m.b, n5 = b.up.length, rows = [], j;
+    function row(j, sgn, v) {
+      var a = m.cur + sgn * j * b.bw, z = m.cur + sgn * (j + 1) * b.bw;
+      return '<tr><td><span class="lq-key ' + (sgn > 0 ? 'S' : 'L') + '"></span>' + p0(Math.min(a, z)) + '–' + p0(Math.max(a, z)) + '</td><td>' +
+        (sgn > 0 ? '+' : '−') + trimNum(j * HBAND * 100, 1) + '~' + trimNum((j + 1) * HBAND * 100, 1) + '%</td><td>' + (v > 0 ? usd(v) : '—') + '</td></tr>';
+    }
+    for (j = n5 - 1; j >= 0; j--) rows.push(row(j, 1, b.up[j] || 0));
+    rows.push('<tr class="lq-hm-cur"><td colspan="3">현재가 ' + p0(m.cur) + '</td></tr>');
+    for (j = 0; j < n5; j++) rows.push(row(j, -1, b.dn[j] || 0));
+    box.innerHTML = '<table class="lq-table lq-hm-tbl"><thead><tr><th>가격대</th><th>현재가 대비</th><th>남은 청산 추정</th></tr></thead><tbody>' + rows.join('') + '</tbody></table>';
+  }
+  function heatBind() {
+    var cv = $('#lq-hm-c');
+    cv.addEventListener('pointerdown', function (e) { heatShow(heatPick(e.clientX, e.clientY)); });
+    cv.addEventListener('pointermove', function (e) { if (e.pointerType === 'mouse' || heat.hi) heatShow(heatPick(e.clientX, e.clientY)); });
+    cv.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse') heatShow(null); });
+    cv.addEventListener('keydown', function (e) {
+      var m = heat.m; if (!m || m.n < 24) return;
+      var hi = heat.hi || { area: 'map', c: m.C - 1, r: Math.floor((m.cur - m.pmin) / m.dp) };
+      if (e.key === 'Escape') { heatShow(null); return; }
+      var dc = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0, dr = e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? -1 : 0;
+      if (!dc && !dr) return;
+      e.preventDefault();
+      if (hi.area === 'map') hi = { area: 'map', c: Math.max(0, Math.min(m.C - 1, hi.c + dc)), r: Math.max(0, Math.min(m.R - 1, hi.r + dr * 2)) };
+      else hi = { area: 'prof', r: Math.max(0, Math.min(m.R - 1, hi.r + dr * 2)) };
+      heatShow(hi);
+    });
+  }
+
   // ═══ 열기 · 닫기 ═══
   var prevOverflow = '', openedAt = 0, prevToast = null;
   // 라이징타임 본 알림(RSI 경보 토스트, z-index 999)이 이 화면(10000) 뒤에 가려지지 않게, 열려 있는 동안만
@@ -1150,6 +1611,7 @@
     document.documentElement.style.overflow = prevOverflow;
     mainToasts(false);
     stockStop();
+    heatStop(); heat.hi = null; $('#lq-hm-tip').hidden = true;
     if (!cfg.bg) stopCollect(); else saveState(true);
     srvSchedule();
   }
