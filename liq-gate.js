@@ -6,7 +6,7 @@
   'use strict';
   if (window.RSTLiqGate) return;
 
-  var VER = '4';
+  var VER = '5';
   // 수집 서버 키: 이 파일과 함께 공개되는 값이라 비밀이 아니에요. 주소만 아는 아무 요청이나 받지 않게 하는 정도예요.
   // 서버에는 이 키의 SHA-256 해시(KEY_HASH)만 있어요. 바꿀 때는 여기와 서버의 KEY_HASH 를 함께 바꿔요.
   var SRV_KEY = 'baf58e7d4f9644e89ec4d20358760064237242aa11505a3f44f040043814a0ee';

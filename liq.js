@@ -731,7 +731,7 @@
             '<div class="lq-hm" id="lq-hm"><canvas id="lq-hm-c" tabindex="0" role="img" aria-label="비트코인 청산 지도"></canvas>' +
               '<div class="lq-hm-empty" id="lq-hm-empty" hidden></div><div class="lq-tip" id="lq-hm-tip" hidden></div></div>' +
             '<div class="lq-hm-leg"><span>적음</span><i></i><span>많음</span></div>' +
-            '<div class="lq-hm-help">밝은 띠일수록 그 가격에 닿으면 청산될 포지션이 많아요. 흰 선은 가격, 점선은 현재가, 오른쪽 막대는 지금 남아 있는 양이에요. 누르면 금액이 보여요.</div>' +
+            '<div class="lq-hm-help">밝은 띠일수록 그 가격에 닿으면 청산될 포지션이 많아요. 흰 선은 가격, 점선은 현재가, 오른쪽 막대는 지금 남아 있는 양이에요. 누른 채 위아래로 움직이면 가격대별 금액을 따라 볼 수 있어요.</div>' +
             '<button class="lq-link" type="button" data-act="htable" id="lq-hm-tbtn" hidden>표로 보기</button>' +
             '<div id="lq-hm-table"></div>' +
           '</div>' +
@@ -1177,7 +1177,8 @@
   var HGAMMA = 1.5;                                                           // 클수록 큰 물량만 밝게
   var HSTOPS = ['#440154', '#3b528b', '#21918c', '#5ec962', '#fde725'];       // 어두운 보라 → 청록 → 노랑 (많을수록 밝게)
   var HSRCN = { ok: 'OKX', bb: '바이빗', gt: '게이트' };
-  var heat = { rows: new Map(), at: 0, fullAt: 0, srvNow: 0, st: null, err: '', busy: false, timer: null, m: null, img: null, lay: null, hi: null, showTable: false };
+  var heat = { rows: new Map(), at: 0, fullAt: 0, srvNow: 0, st: null, err: '', busy: false, timer: null, m: null, img: null, lay: null, hi: null, showTable: false,
+    touch: false, finger: null };   // touch·finger: 마지막으로 누른 게 손가락인지, 그 위치(#lq-hm 안 좌표)
   var hLut = null;
 
   function heatLut() {
@@ -1507,13 +1508,16 @@
     ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y); ctx.closePath();
   }
   // 누르면: 지도는 그 시각·가격의 추정 청산, 오른쪽 막대는 그 가격대와 현재가부터 거기까지의 합계
-  function heatPick(clientX, clientY) {
+  // area: 끄는 중이면 처음 누른 곳('map'·'prof')에 고정하고 가장자리에 붙임 — 손가락이 옆이나 밖으로 조금 밀려도 계속 읽어요
+  function heatPick(clientX, clientY, area) {
     var cv = $('#lq-hm-c'), lay = heat.lay, m = heat.m;
     if (!cv || !lay || !m || m.n < 24) return null;
     var rc = cv.getBoundingClientRect(), x = (clientX - rc.left) * (lay.W / rc.width), y = (clientY - rc.top) * (lay.H / rc.height);
+    var xe = lay.x0 + lay.plotW;
+    if (area) { y = Math.max(lay.y0, Math.min(lay.y0 + lay.plotH, y)); x = area === 'map' ? Math.max(lay.x0, Math.min(xe, x)) : xe + 1; }
     if (y < lay.y0 || y > lay.y0 + lay.plotH || x < lay.x0) return null;
     var r = Math.min(m.R - 1, Math.max(0, Math.floor((lay.y0 + lay.plotH - y) / lay.plotH * m.R)));
-    if (x <= lay.x0 + lay.plotW) return { area: 'map', c: Math.min(m.C - 1, Math.floor((x - lay.x0) / lay.plotW * m.C)), r: r };
+    if (x <= xe) return { area: 'map', c: Math.min(m.C - 1, Math.floor((x - lay.x0) / lay.plotW * m.C)), r: r };
     return { area: 'prof', r: r };
   }
   function heatShow(hi) {
@@ -1537,11 +1541,30 @@
     }
     tip.innerHTML = html;
     tip.hidden = false;
-    var box = $('#lq-hm'), sx = box.clientWidth / lay.W, tw = tip.offsetWidth || 150, th = tip.offsetHeight || 50;
-    var cx = (hi.area === 'map' ? lay.x0 + (hi.c + 0.5) * lay.plotW / m.C : lay.x0 + lay.plotW + lay.pw / 2) * sx;
-    var cy = (lay.y0 + lay.plotH - (hi.r + 0.5) * lay.plotH / m.R) * sx;
-    tip.style.left = Math.max(tw / 2 + 2, Math.min(box.clientWidth - tw / 2 - 2, cx)) + 'px';
-    tip.style.top = (cy > th + 24 ? cy - th - 12 : cy + 12) + 'px';
+    heatPlace();
+  }
+  // 말풍선 자리. 마우스·키보드: 고른 칸 위(자리가 없으면 아래). 손가락: 손끝에 가리지 않게 손가락 위로 넉넉히 —
+  // 지도 밖(카드 머리·위 카드)까지 올라가도 되지만 맨 위 '닫기' 줄 밑으로는 숨지 않게, 그래도 자리가 없으면 손가락 옆(아래는 손에 가려요).
+  function heatPlace() {
+    var tip = $('#lq-hm-tip'), m = heat.m, lay = heat.lay, hi = heat.hi;
+    if (!hi || !m || !lay || tip.hidden) return;
+    var box = $('#lq-hm'), bw = box.clientWidth, sx = bw / lay.W, tw = tip.offsetWidth || 150, th = tip.offsetHeight || 50, left, top;
+    var f = heat.touch && heat.finger;
+    if (!f) {
+      left = (hi.area === 'map' ? lay.x0 + (hi.c + 0.5) * lay.plotW / m.C : lay.x0 + lay.plotW + lay.pw / 2) * sx;
+      var cy = (lay.y0 + lay.plotH - (hi.r + 0.5) * lay.plotH / m.R) * sx;
+      top = cy > th + 24 ? cy - th - 12 : cy + 12;
+    } else {
+      var bar = root.querySelector('.lq-top'), lim = (bar ? bar.getBoundingClientRect().bottom : 0) + 4 - box.getBoundingClientRect().top;
+      left = f.x; top = f.y - 36 - th;
+      if (top < lim) {
+        var roomL = f.x - 30, roomR = bw - f.x - 30;
+        left = roomL >= tw || roomL >= roomR ? f.x - 28 - tw / 2 : f.x + 28 + tw / 2;
+        top = Math.max(lim, Math.min(lay.H * sx - th, f.y - th / 2));
+      }
+    }
+    tip.style.left = Math.max(tw / 2 + 2, Math.min(bw - tw / 2 - 2, left)) + 'px';
+    tip.style.top = top + 'px';
   }
   function heatTable(m) {
     var btn = $('#lq-hm-tbtn'), box = $('#lq-hm-table');
@@ -1560,12 +1583,38 @@
     box.innerHTML = '<table class="lq-table lq-hm-tbl"><thead><tr><th>가격대</th><th>현재가 대비</th><th>남은 청산 추정</th></tr></thead><tbody>' + rows.join('') + '</tbody></table>';
   }
   function heatBind() {
-    var cv = $('#lq-hm-c');
-    cv.addEventListener('pointerdown', function (e) { heatShow(heatPick(e.clientX, e.clientY)); });
-    cv.addEventListener('pointermove', function (e) { if (e.pointerType === 'mouse' || heat.hi) heatShow(heatPick(e.clientX, e.clientY)); });
-    cv.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse') heatShow(null); });
+    var cv = $('#lq-hm-c'), drag = null, area = null, raf = 0, next = null;
+    function same(a, b) { return a === b || (!!a && !!b && a.area === b.area && a.r === b.r && a.c === b.c); }
+    function show(hi) { if (same(hi, heat.hi) && !!hi === !$('#lq-hm-tip').hidden) heatPlace(); else heatShow(hi); }   // 같은 칸이면 말풍선만 옮김
+    function queue(hi) { next = hi; if (!raf) raf = requestAnimationFrame(function () { raf = 0; show(next); }); }
+    function finger(e) { var r = $('#lq-hm').getBoundingClientRect(); heat.finger = { x: e.clientX - r.left, y: e.clientY - r.top }; }
+    // 손가락으로 누른 채 움직이면 그 자리 가격·금액을 따라가며 보여 줘요. 지도 위에서 시작한 터치는
+    // 화면 스크롤로 넘기지 않아요(CSS touch-action:none). 화면은 지도 바깥을 끌어서 내려요.
+    cv.addEventListener('pointerdown', function (e) {
+      heat.touch = e.pointerType !== 'mouse';
+      if (heat.touch) finger(e); else heat.finger = null;
+      var hi = heatPick(e.clientX, e.clientY);
+      if (heat.touch) { drag = e.pointerId; area = hi ? hi.area : null; try { cv.setPointerCapture(e.pointerId); } catch (x) {} }
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
+      heatShow(hi);
+    });
+    cv.addEventListener('pointermove', function (e) {
+      if (drag !== null && e.pointerId === drag) {
+        var hi = heatPick(e.clientX, e.clientY, area);
+        if (hi && !area) area = hi.area;      // 눈금 자리에서 누르고 지도로 들어오면 그때부터 따라가요
+        finger(e);
+        queue(hi);
+      } else if (e.pointerType === 'mouse') { heat.touch = false; heat.finger = null; queue(heatPick(e.clientX, e.clientY)); }
+    });
+    function end(e) { if (e.pointerId === drag) { drag = null; area = null; } }   // 손을 떼도 마지막 값은 남겨 둬요
+    cv.addEventListener('pointerup', end);
+    cv.addEventListener('pointercancel', end);
+    cv.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse') queue(null); });
+    // touch-action을 다 따르지 않는 브라우저(예전 iOS 등)에서도 지도 위 끌기가 화면을 움직이지 않게
+    cv.addEventListener('touchmove', function (e) { if (e.cancelable) e.preventDefault(); }, { passive: false });
     cv.addEventListener('keydown', function (e) {
       var m = heat.m; if (!m || m.n < 24) return;
+      heat.touch = false;
       var hi = heat.hi || { area: 'map', c: m.C - 1, r: Math.floor((m.cur - m.pmin) / m.dp) };
       if (e.key === 'Escape') { heatShow(null); return; }
       var dc = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0, dr = e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? -1 : 0;
